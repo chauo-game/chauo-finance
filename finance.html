@@ -219,7 +219,7 @@
             <div class="space-y-4">
               <div>
                 <label class="block text-sm font-medium text-slate-700 mb-1">姓名</label>
-                <input id="loginName" type="text" placeholder="例如：洪XX 或 李XX" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
+                <input id="loginName" type="text" placeholder="例如：洪進道 或 李雅惠" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
               </div>
               <div>
                 <label class="block text-sm font-medium text-slate-700 mb-1">密碼</label>
@@ -284,22 +284,25 @@
       const rows = state.data.expenses || [];
       return `
         <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-          <h2 class="text-base font-bold mb-4">費用申請單審核與傳票入帳</h2>
+          <h2 class="text-base font-bold mb-1">費用申請單審核與傳票入帳</h2>
+          <p class="text-xs text-slate-500 mb-4">傳票號碼可暫不填，先撥款入帳後再隨時補填並同步至現金簿。</p>
           <div class="overflow-x-auto">
             <table class="w-full text-sm border-collapse">
               <thead>
                 <tr class="border-b border-slate-200 text-left text-xs text-slate-500">
                   <th class="py-2 pr-2">單號 / 日期</th>
                   <th class="py-2 pr-2">請款人 / 歸屬</th>
-                  <th class="py-2 pr-2">摘要 / 金額</th>
+                  <th class="py-2 pr-2">明細摘要 / 合計</th>
                   <th class="py-2 pr-2">會計科目</th>
-                  <th class="py-2 pr-2">傳票號碼 (手填)</th>
+                  <th class="py-2 pr-2">傳票號碼 (選填)</th>
                   <th class="py-2 pr-2">經手人</th>
                   <th class="py-2 text-right">狀態與操作</th>
                 </tr>
               </thead>
               <tbody>
-                ${rows.map(e => `
+                ${rows.map(e => {
+                  const items = (e.items && e.items.length > 0) ? e.items : [{ summary: e.summary, amount: e.amount }];
+                  return `
                   <tr class="border-b border-slate-100 align-top">
                     <td class="py-3 pr-2">
                       <div class="font-mono text-xs">${escapeHtml(e.requestNo)}</div>
@@ -310,8 +313,11 @@
                       <div class="text-xs text-slate-500">${escapeHtml(e.unit)}</div>
                     </td>
                     <td class="py-3 pr-2">
-                      <div>${escapeHtml(e.summary)}</div>
-                      <div class="font-semibold text-slate-900">NT$ ${Number(e.amount).toLocaleString()}</div>
+                      <ul class="space-y-0.5 text-xs text-slate-700">
+                        ${items.map(it => `<li>• ${escapeHtml(it.summary)}（NT$ ${Number(it.amount || 0).toLocaleString()}）</li>`).join('')}
+                      </ul>
+                      <div class="font-semibold text-slate-900 mt-1">合計 NT$ ${Number(e.amount).toLocaleString()}</div>
+                      ${e.status === '退件' && e.rejectReason ? `<div class="text-xs text-rose-600 mt-1">退件原因：${escapeHtml(e.rejectReason)}</div>` : ''}
                     </td>
                     <td class="py-3 pr-2">
                       <select id="coa_${escapeHtml(e.id)}" class="border border-slate-300 rounded px-2 py-1 text-xs" ${e.handlerLocked && !isFinanceHead() ? 'disabled' : ''}>
@@ -320,7 +326,10 @@
                       </select>
                     </td>
                     <td class="py-3 pr-2">
-                      <input id="vch_${escapeHtml(e.id)}" type="text" value="${escapeHtml(e.voucherNo)}" placeholder="手填傳票號" class="w-28 border border-slate-300 rounded px-2 py-1 text-xs" />
+                      <input id="vch_${escapeHtml(e.id)}" type="text" value="${escapeHtml(e.voucherNo)}" placeholder="可暫不填" class="w-28 border border-slate-300 rounded px-2 py-1 text-xs" />
+                      ${e.status === '已撥款'
+                        ? `<button onclick="saveVoucherOnly('${escapeHtml(e.id)}')" class="block text-[11px] text-indigo-600 hover:underline mt-1">更新／補填傳票</button>`
+                        : ''}
                     </td>
                     <td class="py-3 pr-2">
                       <input id="hdl_${escapeHtml(e.id)}" type="text" value="${escapeHtml(e.handlers || `${e.applicantName} / ${state.currentUser.name}`)}" class="w-36 border border-slate-300 rounded px-2 py-1 text-xs" ${e.handlerLocked && !isFinanceHead() ? 'disabled bg-slate-100' : ''} />
@@ -331,15 +340,19 @@
                         : ''
                       }
                     </td>
-                    <td class="py-3 text-right space-y-1">
+                    <td class="py-3 text-right space-y-1.5 whitespace-nowrap">
                       <div class="text-xs font-medium">${escapeHtml(e.status)}</div>
                       ${e.status !== '已撥款'
-                        ? `<button onclick="approveExpense('${escapeHtml(e.id)}')" class="px-2.5 py-1 rounded bg-emerald-600 text-white text-xs hover:bg-emerald-700">確認撥款入帳</button>`
+                        ? `<div class="flex flex-col gap-1 items-end">
+                             <button onclick="approveExpense('${escapeHtml(e.id)}')" class="px-2.5 py-1 rounded bg-emerald-600 text-white text-xs hover:bg-emerald-700">確認撥款入帳</button>
+                             <button onclick="rejectExpense('${escapeHtml(e.id)}')" class="px-2.5 py-1 rounded border border-rose-300 text-rose-600 text-xs hover:bg-rose-50">退件</button>
+                           </div>`
                         : `<span class="text-xs text-emerald-600">已入現金簿</span>`
                       }
                     </td>
                   </tr>
-                `).join('')}
+                `;
+                }).join('')}
               </tbody>
             </table>
           </div>
@@ -351,8 +364,8 @@
       const coaCode = document.getElementById('coa_' + id).value;
       const voucherNo = document.getElementById('vch_' + id).value.trim();
       const handlers = document.getElementById('hdl_' + id).value.trim();
-      if (!coaCode || !voucherNo) {
-        alert('請先選擇會計科目並手動填入傳票號碼。');
+      if (!coaCode) {
+        alert('請先選擇會計科目（傳票號碼可暫不填）。');
         return;
       }
       const res = await apiPost({
@@ -360,6 +373,28 @@
         id, coaCode, voucherNo, handlers
       });
       if (!res.ok) return alert(res.message || '撥款失敗');
+      await refreshAdminData();
+    }
+
+    async function saveVoucherOnly(id) {
+      const voucherNo = document.getElementById('vch_' + id).value.trim();
+      const res = await apiPost({
+        action: 'updateVoucherNo', authName: state.authName, authPassword: state.authPassword,
+        id, voucherNo
+      });
+      if (!res.ok) return alert(res.message || '更新傳票失敗');
+      alert('傳票號碼已更新並同步至現金簿。');
+      await refreshAdminData();
+    }
+
+    async function rejectExpense(id) {
+      const reason = prompt('請輸入退件原因（採購人員將於前台看到並可編輯重送）：', '請核對明細或金額後重新送審');
+      if (reason === null) return;
+      const res = await apiPost({
+        action: 'rejectExpense', authName: state.authName, authPassword: state.authPassword,
+        id, rejectReason: reason
+      });
+      if (!res.ok) return alert(res.message || '退件失敗');
       await refreshAdminData();
     }
 
@@ -375,7 +410,7 @@
       return `
         <div class="space-y-5">
           <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-            <h2 class="text-base font-bold mb-4">奉獻登記（含對內獻金與專帳聯動）</h2>
+            <h2 class="text-base font-bold mb-4">奉獻登記（含對內獻金與專帳聯動，傳票號碼可暫不填）</h2>
             <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
               <input id="oDate" type="date" value="${new Date().toISOString().slice(0,10)}" class="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
               <select id="oCoa" class="border border-slate-300 rounded-lg px-3 py-2 text-sm">
@@ -385,7 +420,7 @@
               <input id="oAmount" type="number" min="1" placeholder="金額" class="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
             </div>
             <div class="flex flex-wrap items-center gap-3 mt-3">
-              <input id="oVoucher" type="text" placeholder="手填傳票號碼" class="border border-slate-300 rounded-lg px-3 py-2 text-sm w-44" />
+              <input id="oVoucher" type="text" placeholder="傳票號碼（可暫不填）" class="border border-slate-300 rounded-lg px-3 py-2 text-sm w-48" />
               <button onclick="addOffering()" class="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800">登錄奉獻並入現金簿</button>
             </div>
           </div>
@@ -433,7 +468,7 @@
       const summary = document.getElementById('oSummary').value.trim();
       const amount = Number(document.getElementById('oAmount').value);
       const voucherNo = document.getElementById('oVoucher').value.trim();
-      if (!date || !summary || !amount || !voucherNo) return alert('請填寫日期、說明、金額與傳票號碼。');
+      if (!date || !summary || !amount) return alert('請填寫日期、說明與金額（傳票號碼可暫不填）。');
       const res = await apiPost({
         action: 'addOffering', authName: state.authName, authPassword: state.authPassword,
         date, coaCode, summary, amount, voucherNo
@@ -458,10 +493,7 @@
           <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div class="flex flex-wrap items-center gap-3">
               <h2 class="text-base font-bold">出納現金簿</h2>
-              <select
-                onchange="changeMonth(this.value)"
-                class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm font-medium bg-white"
-              >
+              <select onchange="changeMonth(this.value)" class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm font-medium bg-white">
                 ${view.months.map(m => `<option value="${m}" ${m === view.month ? 'selected' : ''}>${m} 月份</option>`).join('')}
               </select>
               ${view.isClosed
@@ -530,9 +562,7 @@
     async function closeMonth(month) {
       if (!isFinanceHead()) return;
       if (!confirm(`確定要結算 ${month} 現金簿並將結餘鎖定轉入次月嗎？`)) return;
-      const res = await apiPost({
-        action: 'closeMonth', authName: state.authName, authPassword: state.authPassword, month
-      });
+      const res = await apiPost({ action: 'closeMonth', authName: state.authName, authPassword: state.authPassword, month });
       if (!res.ok) return alert(res.message || '月結失敗');
       alert(`${month} 月結完成，期末結餘 NT$ ${Number(res.closing.closingBalance).toLocaleString()} 已轉入次月期初。`);
       await refreshAdminData();
@@ -541,9 +571,7 @@
     async function reopenMonth(month) {
       if (!isFinanceHead()) return;
       if (!confirm(`確定要解除 ${month} 月結鎖定（反結帳）嗎？`)) return;
-      const res = await apiPost({
-        action: 'reopenMonth', authName: state.authName, authPassword: state.authPassword, month
-      });
+      const res = await apiPost({ action: 'reopenMonth', authName: state.authName, authPassword: state.authPassword, month });
       if (!res.ok) return alert(res.message || '反結帳失敗');
       await refreshAdminData();
     }
