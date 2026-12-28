@@ -88,9 +88,16 @@
       return state.currentUser && state.currentUser.role === 'finance_head';
     }
 
+    function getCoaChineseName(code) {
+      const key = String(code ?? '').trim();
+      const found = [...COA.income, ...COA.expense].find(c => c.code === key);
+      return found ? found.name : key;
+    }
+
     function getCoaName(code) {
-      const found = [...COA.income, ...COA.expense].find(c => c.code === code);
-      return found ? `${found.code} ${found.name}` : code;
+      const key = String(code ?? '').trim();
+      const found = [...COA.income, ...COA.expense].find(c => c.code === key);
+      return found ? `${found.code} ${found.name}` : key;
     }
 
     function escapeHtml(str) {
@@ -219,7 +226,7 @@
             <div class="space-y-4">
               <div>
                 <label class="block text-sm font-medium text-slate-700 mb-1">姓名</label>
-                <input id="loginName" type="text" placeholder="例如：洪進道 或 李雅惠" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
+                <input id="loginName" type="text" placeholder="例如：洪xx 或 李xx" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
               </div>
               <div>
                 <label class="block text-sm font-medium text-slate-700 mb-1">密碼</label>
@@ -285,15 +292,14 @@
       return `
         <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
           <h2 class="text-base font-bold mb-1">費用申請單審核與傳票入帳</h2>
-          <p class="text-xs text-slate-500 mb-4">傳票號碼可暫不填，先撥款入帳後再隨時補填並同步至現金簿。</p>
+          <p class="text-xs text-slate-500 mb-4">多筆明細可逐筆指定會計科目（撥款時會逐筆拆列寫入現金簿）；傳票號碼可暫不填，事後補填會同步更新。</p>
           <div class="overflow-x-auto">
             <table class="w-full text-sm border-collapse">
               <thead>
                 <tr class="border-b border-slate-200 text-left text-xs text-slate-500">
                   <th class="py-2 pr-2">單號 / 日期</th>
                   <th class="py-2 pr-2">請款人 / 歸屬</th>
-                  <th class="py-2 pr-2">明細摘要 / 合計</th>
-                  <th class="py-2 pr-2">會計科目</th>
+                  <th class="py-2 pr-2">明細項目與逐筆會計科目</th>
                   <th class="py-2 pr-2">傳票號碼 (選填)</th>
                   <th class="py-2 pr-2">經手人</th>
                   <th class="py-2 text-right">狀態與操作</th>
@@ -302,6 +308,8 @@
               <tbody>
                 ${rows.map(e => {
                   const items = (e.items && e.items.length > 0) ? e.items : [{ summary: e.summary, amount: e.amount }];
+                  const itemCoas = Array.isArray(e.itemCoas) ? e.itemCoas : [];
+                  const lockedForCashier = e.handlerLocked && !isFinanceHead();
                   return `
                   <tr class="border-b border-slate-100 align-top">
                     <td class="py-3 pr-2">
@@ -313,17 +321,24 @@
                       <div class="text-xs text-slate-500">${escapeHtml(e.unit)}</div>
                     </td>
                     <td class="py-3 pr-2">
-                      <ul class="space-y-0.5 text-xs text-slate-700">
-                        ${items.map(it => `<li>• ${escapeHtml(it.summary)}（NT$ ${Number(it.amount || 0).toLocaleString()}）</li>`).join('')}
-                      </ul>
-                      <div class="font-semibold text-slate-900 mt-1">合計 NT$ ${Number(e.amount).toLocaleString()}</div>
+                      <div class="space-y-1.5">
+                        ${items.map((it, idx) => {
+                          const selectedCode = itemCoas[idx] || (e.coaCode && e.coaCode !== 'MULTI' ? e.coaCode : '');
+                          return `
+                            <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 rounded-lg px-2.5 py-1.5 text-xs">
+                              <div class="text-slate-800">
+                                • ${escapeHtml(it.summary)} <span class="font-semibold">（NT$ ${Number(it.amount || 0).toLocaleString()}）</span>
+                              </div>
+                              <select id="coa_${escapeHtml(e.id)}_${idx}" class="border border-slate-300 rounded px-2 py-1 text-xs bg-white" ${lockedForCashier ? 'disabled' : ''}>
+                                <option value="">選擇第 ${idx + 1} 筆科目</option>
+                                ${COA.expense.filter(c => !c.disabled).map(c => `<option value="${c.code}" ${selectedCode === c.code ? 'selected' : ''}>${c.code} ${c.name}</option>`).join('')}
+                              </select>
+                            </div>
+                          `;
+                        }).join('')}
+                      </div>
+                      <div class="font-semibold text-slate-900 mt-1.5">合計 NT$ ${Number(e.amount).toLocaleString()}</div>
                       ${e.status === '退件' && e.rejectReason ? `<div class="text-xs text-rose-600 mt-1">退件原因：${escapeHtml(e.rejectReason)}</div>` : ''}
-                    </td>
-                    <td class="py-3 pr-2">
-                      <select id="coa_${escapeHtml(e.id)}" class="border border-slate-300 rounded px-2 py-1 text-xs" ${e.handlerLocked && !isFinanceHead() ? 'disabled' : ''}>
-                        <option value="">選擇科目</option>
-                        ${COA.expense.filter(c => !c.disabled).map(c => `<option value="${c.code}" ${e.coaCode === c.code ? 'selected' : ''}>${c.code} ${c.name}</option>`).join('')}
-                      </select>
                     </td>
                     <td class="py-3 pr-2">
                       <input id="vch_${escapeHtml(e.id)}" type="text" value="${escapeHtml(e.voucherNo)}" placeholder="可暫不填" class="w-28 border border-slate-300 rounded px-2 py-1 text-xs" />
@@ -332,7 +347,7 @@
                         : ''}
                     </td>
                     <td class="py-3 pr-2">
-                      <input id="hdl_${escapeHtml(e.id)}" type="text" value="${escapeHtml(e.handlers || `${e.applicantName} / ${state.currentUser.name}`)}" class="w-36 border border-slate-300 rounded px-2 py-1 text-xs" ${e.handlerLocked && !isFinanceHead() ? 'disabled bg-slate-100' : ''} />
+                      <input id="hdl_${escapeHtml(e.id)}" type="text" value="${escapeHtml(e.handlers || `${e.applicantName} / ${state.currentUser.name}`)}" class="w-36 border border-slate-300 rounded px-2 py-1 text-xs" ${lockedForCashier ? 'disabled bg-slate-100' : ''} />
                       ${e.handlerLocked
                         ? (isFinanceHead()
                           ? `<button onclick="unlockHandler('${escapeHtml(e.id)}')" class="block text-xs text-purple-600 hover:underline mt-1">解鎖經手人</button>`
@@ -344,7 +359,7 @@
                       <div class="text-xs font-medium">${escapeHtml(e.status)}</div>
                       ${e.status !== '已撥款'
                         ? `<div class="flex flex-col gap-1 items-end">
-                             <button onclick="approveExpense('${escapeHtml(e.id)}')" class="px-2.5 py-1 rounded bg-emerald-600 text-white text-xs hover:bg-emerald-700">確認撥款入帳</button>
+                             <button onclick="approveExpense('${escapeHtml(e.id)}', ${items.length})" class="px-2.5 py-1 rounded bg-emerald-600 text-white text-xs hover:bg-emerald-700">確認撥款入帳</button>
                              <button onclick="rejectExpense('${escapeHtml(e.id)}')" class="px-2.5 py-1 rounded border border-rose-300 text-rose-600 text-xs hover:bg-rose-50">退件</button>
                            </div>`
                         : `<span class="text-xs text-emerald-600">已入現金簿</span>`
@@ -360,17 +375,21 @@
       `;
     }
 
-    async function approveExpense(id) {
-      const coaCode = document.getElementById('coa_' + id).value;
-      const voucherNo = document.getElementById('vch_' + id).value.trim();
-      const handlers = document.getElementById('hdl_' + id).value.trim();
-      if (!coaCode) {
-        alert('請先選擇會計科目（傳票號碼可暫不填）。');
+    async function approveExpense(id, itemCount) {
+      const itemCoas = [];
+      for (let i = 0; i < itemCount; i++) {
+        const sel = document.getElementById(`coa_${id}_${i}`);
+        itemCoas.push(sel ? sel.value : '');
+      }
+      if (itemCoas.some(c => !c)) {
+        alert('請為每一筆明細選擇會計科目（傳票號碼可暫不填）。');
         return;
       }
+      const voucherNo = document.getElementById('vch_' + id).value.trim();
+      const handlers = document.getElementById('hdl_' + id).value.trim();
       const res = await apiPost({
         action: 'approveExpense', authName: state.authName, authPassword: state.authPassword,
-        id, coaCode, voucherNo, handlers
+        id, coaCode: itemCoas[0], itemCoas, voucherNo, handlers
       });
       if (!res.ok) return alert(res.message || '撥款失敗');
       await refreshAdminData();
@@ -533,7 +552,7 @@
                     <tr class="border-b border-slate-100">
                       <td class="py-2 pr-2">${escapeHtml((r.date || '').slice(5).replace('-', '/'))}</td>
                       <td class="py-2 pr-2 font-mono text-xs">${escapeHtml(r.voucherNo)}</td>
-                      <td class="py-2 pr-2">${escapeHtml(getCoaName(r.coaCode))}</td>
+                      <td class="py-2 pr-2">${escapeHtml(getCoaChineseName(r.coaCode))}</td>
                       <td class="py-2 pr-2">${escapeHtml(r.summary)}</td>
                       <td class="py-2 pr-2 text-right">${Number(r.income) ? Number(r.income).toLocaleString() : ''}</td>
                       <td class="py-2 pr-2 text-right">${Number(r.expense) ? Number(r.expense).toLocaleString() : ''}</td>
@@ -583,7 +602,7 @@
       lines.push([`${view.month}-01`, '', '上期結存', `${view.month} 期初結轉`, '', '', view.opening]);
       view.rows.forEach(r => {
         running = running + Number(r.income || 0) - Number(r.expense || 0);
-        lines.push([r.date, r.voucherNo, getCoaName(r.coaCode), r.summary, r.income || 0, r.expense || 0, running]);
+        lines.push([r.date, r.voucherNo, getCoaChineseName(r.coaCode), r.summary, r.income || 0, r.expense || 0, running]);
       });
       lines.push(['', '', `${view.month} 月記`, '', view.incomeTotal, view.expenseTotal, view.closing]);
       const csv = '\uFEFF' + lines.map(row => row.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
