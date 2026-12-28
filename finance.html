@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>草湖教會｜財務出納後台</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen font-sans">
+  <div id="app" class="max-w-6xl mx-auto p-4 md:p-6"></div>
+
+  <script>
+    const API_URL = 'https://script.google.com/macros/s/AKfycbxMosGoK4PbjssbtSIXC_MUepUpqpuFiiybfc-OU1Qc4loFmtQ-DWEBatRLIuCDUBY2/exec';
+
+    const COA = {
+      income: [
+        { code: '4101', name: '月定獻金', group: '經常費收入' },
+        { code: '4102', name: '禮拜獻金', group: '經常費收入' },
+        { code: '4103', name: '聖餐獻金', group: '經常費收入' },
+        { code: '4104', name: '節期獻金', group: '經常費收入' },
+        { code: '4105', name: '感恩獻金', group: '經常費收入' },
+        { code: '4106', name: '特別獻金', group: '經常費收入' },
+        { code: '4108', name: '利息收入', group: '經常費收入' },
+        { code: '4109', name: '其他收入', group: '經常費收入' },
+        { code: '4211', name: '建築及專案獻金', group: '專帳收入' },
+        { code: '4212', name: '借入款', group: '專帳收入' },
+        { code: '4213', name: '補助金', group: '專帳收入' },
+        { code: '4214', name: '對外獻金-本宗', group: '專帳收入' },
+        { code: '4215', name: '對內獻金', group: '專帳收入' },
+        { code: '4216', name: '償還款準備金', group: '專帳收入' },
+        { code: '4217', name: '對外獻金-非本宗', group: '專帳收入' },
+        { code: '4219', name: '專帳其他收入', group: '專帳收入' }
+      ],
+      expense: [
+        { code: '5101', name: '教會典禮費' }, { code: '5102', name: '培靈佈道費' }, { code: '5103', name: '特別典禮費' },
+        { code: '5204', name: '傳教師謝禮' }, { code: '5205', name: '職工薪資' }, { code: '5206', name: '神學生津貼' },
+        { code: '5207', name: '研究補助費' }, { code: '5208', name: '獎慰金' }, { code: '5209', name: '退休金' },
+        { code: '5210', name: '傳教師子女教育費' }, { code: '5211', name: '人身保險費' },
+        { code: '5312', name: '教會事工費' }, { code: '5313', name: '宗教教育費' }, { code: '5314', name: '團契事工費' },
+        { code: '5315', name: '對內獻金轉撥（彰中不使用）', disabled: true },
+        { code: '5415', name: '慈善慶慰費' }, { code: '5416', name: '雜誌圖書費' }, { code: '5417', name: '消耗品費' },
+        { code: '5418', name: '郵電費' }, { code: '5419', name: '水電費' }, { code: '5420', name: '旅運費' },
+        { code: '5421', name: '修繕費' }, { code: '5422', name: '招待費' }, { code: '5423', name: '租金及稅捐' },
+        { code: '5524', name: '負擔金' }, { code: '5525', name: '對外捐獻-本宗' }, { code: '5526', name: '對外捐獻-非本宗' },
+        { code: '5626', name: '備品設備' }, { code: '5627', name: '產物保險費' },
+        { code: '5727', name: '償還借款本息' },
+        { code: '5828', name: '建築及專案基金' }, { code: '5829', name: '專帳其他支出' },
+        { code: '5929', name: '其他支出' }, { code: '5930', name: '預備金' }
+      ]
+    };
+
+    async function apiGet(params) {
+      const qs = new URLSearchParams(params).toString();
+      const res = await fetch(`${API_URL}?${qs}`, { cache: 'no-store' });
+      return res.json();
+    }
+
+    async function apiPost(payload) {
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      });
+      return res.json();
+    }
+
+    let state = {
+      authName: '',
+      authPassword: '',
+      currentUser: null,
+      activeTab: 'expenses',
+      selectedMonth: '',
+      loginError: '',
+      loading: false,
+      data: {
+        openingBalance: 789637,
+        monthClosings: [],
+        expenses: [],
+        offerings: [],
+        pendingTransfers: [],
+        cashbook: [],
+        members: [],
+        users: []
+      }
+    };
+
+    function isFinanceHead() {
+      return state.currentUser && state.currentUser.role === 'finance_head';
+    }
+
+    function getCoaName(code) {
+      const found = [...COA.income, ...COA.expense].find(c => c.code === code);
+      return found ? `${found.code} ${found.name}` : code;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function applyAdminPayload(res) {
+      state.currentUser = res.user;
+      const closings = res.monthClosings || [];
+      const entries = res.cashbook || [];
+      const months = [...new Set([
+        new Date().toISOString().slice(0, 7),
+        ...entries.map(r => (r.date || '').slice(0, 7)).filter(Boolean),
+        ...closings.map(c => c.month).filter(Boolean)
+      ])].sort();
+
+      state.data = {
+        openingBalance: Number(res.openingBalance ?? 789637),
+        monthClosings: closings,
+        expenses: res.expenses || [],
+        offerings: res.offerings || [],
+        pendingTransfers: res.pendingTransfers || [],
+        cashbook: entries,
+        members: res.members || [],
+        users: res.users || []
+      };
+      if (!state.selectedMonth || !months.includes(state.selectedMonth)) {
+        state.selectedMonth = months[months.length - 1] || new Date().toISOString().slice(0, 7);
+      }
+    }
+
+    async function refreshAdminData() {
+      if (!state.authName) return;
+      state.loading = true;
+      render();
+      try {
+        const res = await apiGet({ action: 'adminData', name: state.authName, password: state.authPassword });
+        if (!res.ok) throw new Error(res.message || '讀取失敗');
+        applyAdminPayload(res);
+      } catch (err) {
+        alert(`同步失敗：${err.message}`);
+      } finally {
+        state.loading = false;
+        render();
+      }
+    }
+
+    async function doLogin() {
+      const name = document.getElementById('loginName').value.trim();
+      const pwd = document.getElementById('loginPwd').value;
+      if (!name || !pwd) {
+        state.loginError = '請輸入姓名與密碼';
+        render();
+        return;
+      }
+      state.loading = true;
+      state.loginError = '';
+      render();
+      try {
+        const res = await apiGet({ action: 'adminData', name, password: pwd });
+        if (!res.ok) throw new Error(res.message || '登入失敗');
+        state.authName = name;
+        state.authPassword = pwd;
+        state.activeTab = 'expenses';
+        applyAdminPayload(res);
+      } catch (err) {
+        state.loginError = err.message;
+      } finally {
+        state.loading = false;
+        render();
+      }
+    }
+
+    function logout() {
+      state.authName = '';
+      state.authPassword = '';
+      state.currentUser = null;
+      state.loginError = '';
+      render();
+    }
+
+    function switchTab(tab) {
+      state.activeTab = tab;
+      refreshAdminData();
+    }
+
+    function getCashbookMonthView() {
+      const all = [...(state.data.cashbook || [])].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+      const closings = state.data.monthClosings || [];
+      const months = [...new Set([
+        new Date().toISOString().slice(0, 7),
+        ...all.map(r => (r.date || '').slice(0, 7)).filter(Boolean),
+        ...closings.map(c => c.month).filter(Boolean)
+      ])].sort();
+
+      const month = state.selectedMonth || months[months.length - 1] || new Date().toISOString().slice(0, 7);
+      const prevClosed = closings
+        .filter(c => c.month < month && c.locked)
+        .sort((a, b) => b.month.localeCompare(a.month))[0];
+
+      const opening = prevClosed ? Number(prevClosed.closingBalance) : Number(state.data.openingBalance || 0);
+      const rows = all.filter(r => (r.date || '').slice(0, 7) === month);
+      const incomeTotal = rows.reduce((s, r) => s + Number(r.income || 0), 0);
+      const expenseTotal = rows.reduce((s, r) => s + Number(r.expense || 0), 0);
+      const closing = opening + incomeTotal - expenseTotal;
+      const closingRecord = closings.find(c => c.month === month && c.locked);
+
+      return { months, month, opening, rows, incomeTotal, expenseTotal, closing, isClosed: !!closingRecord, closingRecord };
+    }
+
+    function render() {
+      const app = document.getElementById('app');
+
+      if (!state.currentUser) {
+        app.innerHTML = `
+          <div class="mt-14 bg-white rounded-2xl shadow-sm border border-slate-200 p-8 max-w-md mx-auto">
+            <div class="text-center mb-6">
+              <div class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-slate-900 text-white font-bold text-lg mb-3">後台</div>
+              <h1 class="text-xl font-bold text-slate-900">草湖教會｜財務出納後台</h1>
+              <p class="text-sm text-slate-500 mt-1">出納與財務負責人專用入口（雲端同步）</p>
+            </div>
+            <div class="space-y-4">
+              <div>
+                <label class="block text-sm font-medium text-slate-700 mb-1">姓名</label>
+                <input id="loginName" type="text" placeholder="例如：洪XX 或 李XX" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
+              </div>
+              <div>
+                <label class="block text-sm font-medium text-slate-700 mb-1">密碼</label>
+                <input id="loginPwd" type="password" placeholder="請輸入密碼" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
+              </div>
+              ${state.loginError ? `<div class="text-xs text-rose-600 bg-rose-50 px-3 py-2 rounded-lg">${escapeHtml(state.loginError)}</div>` : ''}
+              <button ${state.loading ? 'disabled' : ''} onclick="doLogin()" class="w-full py-2.5 rounded-xl bg-slate-900 text-white font-medium text-sm hover:bg-slate-800 disabled:opacity-50">
+                ${state.loading ? '驗證中...' : '登入系統'}
+              </button>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      const tabs = [
+        { id: 'expenses', label: '費用申請單審核' },
+        { id: 'offerings', label: '奉獻登記與轉撥單' },
+        { id: 'cashbook', label: '出納現金簿' },
+        { id: 'coa', label: '總會會計科目' },
+        ...(isFinanceHead() ? [{ id: 'users', label: '使用者與白名單' }] : [])
+      ];
+      if (!tabs.find(t => t.id === state.activeTab)) state.activeTab = 'expenses';
+
+      app.innerHTML = `
+        <header class="bg-white rounded-2xl border border-slate-200 px-5 py-4 mb-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 class="text-lg font-bold text-slate-900">草湖教會｜財務出納後台</h1>
+            <p class="text-xs text-slate-500 mt-0.5">
+              登入者：<strong>${escapeHtml(state.currentUser.name)}</strong>
+              <span class="ml-2 px-2 py-0.5 rounded-full text-xs ${isFinanceHead() ? 'bg-purple-100 text-purple-800' : 'bg-sky-100 text-sky-800'}">
+                ${isFinanceHead() ? '財務負責人' : '出納'}
+              </span>
+            </p>
+          </div>
+          <div class="flex gap-2">
+            <button onclick="refreshAdminData()" class="px-3 py-1.5 text-sm rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">${state.loading ? '同步中...' : '重新整理'}</button>
+            <button onclick="logout()" class="px-3 py-1.5 text-sm rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-50">登出</button>
+          </div>
+        </header>
+
+        <nav class="flex flex-wrap gap-2 mb-5">
+          ${tabs.map(t => `
+            <button
+              onclick="switchTab('${t.id}')"
+              class="px-4 py-2 rounded-xl text-sm font-medium transition ${state.activeTab === t.id ? 'bg-slate-900 text-white' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'}"
+            >${t.label}</button>
+          `).join('')}
+        </nav>
+
+        <main>
+          ${state.activeTab === 'expenses' ? renderExpenses() : ''}
+          ${state.activeTab === 'offerings' ? renderOfferings() : ''}
+          ${state.activeTab === 'cashbook' ? renderCashbook() : ''}
+          ${state.activeTab === 'coa' ? renderCOA() : ''}
+          ${state.activeTab === 'users' && isFinanceHead() ? renderUsers() : ''}
+        </main>
+      `;
+    }
+
+    function renderExpenses() {
+      const rows = state.data.expenses || [];
+      return `
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <h2 class="text-base font-bold mb-4">費用申請單審核與傳票入帳</h2>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm border-collapse">
+              <thead>
+                <tr class="border-b border-slate-200 text-left text-xs text-slate-500">
+                  <th class="py-2 pr-2">單號 / 日期</th>
+                  <th class="py-2 pr-2">請款人 / 歸屬</th>
+                  <th class="py-2 pr-2">摘要 / 金額</th>
+                  <th class="py-2 pr-2">會計科目</th>
+                  <th class="py-2 pr-2">傳票號碼 (手填)</th>
+                  <th class="py-2 pr-2">經手人</th>
+                  <th class="py-2 text-right">狀態與操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rows.map(e => `
+                  <tr class="border-b border-slate-100 align-top">
+                    <td class="py-3 pr-2">
+                      <div class="font-mono text-xs">${escapeHtml(e.requestNo)}</div>
+                      <div class="text-xs text-slate-400">${escapeHtml(e.date)}</div>
+                    </td>
+                    <td class="py-3 pr-2">
+                      <div class="font-medium">${escapeHtml(e.applicantName)}</div>
+                      <div class="text-xs text-slate-500">${escapeHtml(e.unit)}</div>
+                    </td>
+                    <td class="py-3 pr-2">
+                      <div>${escapeHtml(e.summary)}</div>
+                      <div class="font-semibold text-slate-900">NT$ ${Number(e.amount).toLocaleString()}</div>
+                    </td>
+                    <td class="py-3 pr-2">
+                      <select id="coa_${escapeHtml(e.id)}" class="border border-slate-300 rounded px-2 py-1 text-xs" ${e.handlerLocked && !isFinanceHead() ? 'disabled' : ''}>
+                        <option value="">選擇科目</option>
+                        ${COA.expense.filter(c => !c.disabled).map(c => `<option value="${c.code}" ${e.coaCode === c.code ? 'selected' : ''}>${c.code} ${c.name}</option>`).join('')}
+                      </select>
+                    </td>
+                    <td class="py-3 pr-2">
+                      <input id="vch_${escapeHtml(e.id)}" type="text" value="${escapeHtml(e.voucherNo)}" placeholder="手填傳票號" class="w-28 border border-slate-300 rounded px-2 py-1 text-xs" />
+                    </td>
+                    <td class="py-3 pr-2">
+                      <input id="hdl_${escapeHtml(e.id)}" type="text" value="${escapeHtml(e.handlers || `${e.applicantName} / ${state.currentUser.name}`)}" class="w-36 border border-slate-300 rounded px-2 py-1 text-xs" ${e.handlerLocked && !isFinanceHead() ? 'disabled bg-slate-100' : ''} />
+                      ${e.handlerLocked
+                        ? (isFinanceHead()
+                          ? `<button onclick="unlockHandler('${escapeHtml(e.id)}')" class="block text-xs text-purple-600 hover:underline mt-1">解鎖經手人</button>`
+                          : `<div class="text-[11px] text-slate-400 mt-1">已鎖定（須財務負責人解鎖）</div>`)
+                        : ''
+                      }
+                    </td>
+                    <td class="py-3 text-right space-y-1">
+                      <div class="text-xs font-medium">${escapeHtml(e.status)}</div>
+                      ${e.status !== '已撥款'
+                        ? `<button onclick="approveExpense('${escapeHtml(e.id)}')" class="px-2.5 py-1 rounded bg-emerald-600 text-white text-xs hover:bg-emerald-700">確認撥款入帳</button>`
+                        : `<span class="text-xs text-emerald-600">已入現金簿</span>`
+                      }
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    async function approveExpense(id) {
+      const coaCode = document.getElementById('coa_' + id).value;
+      const voucherNo = document.getElementById('vch_' + id).value.trim();
+      const handlers = document.getElementById('hdl_' + id).value.trim();
+      if (!coaCode || !voucherNo) {
+        alert('請先選擇會計科目並手動填入傳票號碼。');
+        return;
+      }
+      const res = await apiPost({
+        action: 'approveExpense', authName: state.authName, authPassword: state.authPassword,
+        id, coaCode, voucherNo, handlers
+      });
+      if (!res.ok) return alert(res.message || '撥款失敗');
+      await refreshAdminData();
+    }
+
+    async function unlockHandler(id) {
+      if (!isFinanceHead()) return;
+      const res = await apiPost({ action: 'unlockHandler', authName: state.authName, authPassword: state.authPassword, id });
+      if (!res.ok) return alert(res.message || '解鎖失敗');
+      await refreshAdminData();
+    }
+
+    function renderOfferings() {
+      const pending = state.data.pendingTransfers || [];
+      return `
+        <div class="space-y-5">
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <h2 class="text-base font-bold mb-4">奉獻登記（含對內獻金與專帳聯動）</h2>
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <input id="oDate" type="date" value="${new Date().toISOString().slice(0,10)}" class="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+              <select id="oCoa" class="border border-slate-300 rounded-lg px-3 py-2 text-sm">
+                ${COA.income.map(c => `<option value="${c.code}">${c.code} ${c.name}</option>`).join('')}
+              </select>
+              <input id="oSummary" type="text" placeholder="說明／姓名（對內獻金請寫主日學、松年團契...）" class="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+              <input id="oAmount" type="number" min="1" placeholder="金額" class="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+            </div>
+            <div class="flex flex-wrap items-center gap-3 mt-3">
+              <input id="oVoucher" type="text" placeholder="手填傳票號碼" class="border border-slate-300 rounded-lg px-3 py-2 text-sm w-44" />
+              <button onclick="addOffering()" class="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800">登錄奉獻並入現金簿</button>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <h2 class="text-base font-bold mb-3">專帳支出／對內轉撥待確認項目（${pending.filter(p => !p.confirmed).length} 筆待確認）</h2>
+            ${pending.length === 0
+              ? `<div class="text-sm text-slate-400 py-4">目前沒有專帳待確認項目</div>`
+              : `<table class="w-full text-sm border-collapse">
+                  <thead>
+                    <tr class="border-b border-slate-200 text-left text-xs text-slate-500">
+                      <th class="py-2 pr-2">日期</th><th class="py-2 pr-2">來源專帳收入</th><th class="py-2 pr-2">對應支出科目</th>
+                      <th class="py-2 pr-2">說明</th><th class="py-2 pr-2 text-right">金額</th><th class="py-2 text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${pending.map(p => `
+                      <tr class="border-b border-slate-100">
+                        <td class="py-2 pr-2">${escapeHtml(p.date)}</td>
+                        <td class="py-2 pr-2">${escapeHtml(getCoaName(p.fromCoa))}</td>
+                        <td class="py-2 pr-2 font-medium text-indigo-700">${escapeHtml(getCoaName(p.toCoa))}</td>
+                        <td class="py-2 pr-2">${escapeHtml(p.summary)}</td>
+                        <td class="py-2 pr-2 text-right">NT$ ${Number(p.amount).toLocaleString()}</td>
+                        <td class="py-2 text-right">
+                          ${p.confirmed
+                            ? `<span class="text-xs text-emerald-600">已確認支出</span>`
+                            : (isFinanceHead()
+                              ? `<button onclick="confirmTransfer('${escapeHtml(p.id)}')" class="px-2.5 py-1 rounded bg-purple-600 text-white text-xs hover:bg-purple-700">確認支出並入帳</button>`
+                              : `<span class="text-xs text-slate-400">待財務負責人確認</span>`)
+                          }
+                        </td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>`
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    async function addOffering() {
+      const date = document.getElementById('oDate').value;
+      const coaCode = document.getElementById('oCoa').value;
+      const summary = document.getElementById('oSummary').value.trim();
+      const amount = Number(document.getElementById('oAmount').value);
+      const voucherNo = document.getElementById('oVoucher').value.trim();
+      if (!date || !summary || !amount || !voucherNo) return alert('請填寫日期、說明、金額與傳票號碼。');
+      const res = await apiPost({
+        action: 'addOffering', authName: state.authName, authPassword: state.authPassword,
+        date, coaCode, summary, amount, voucherNo
+      });
+      if (!res.ok) return alert(res.message || '登錄失敗');
+      await refreshAdminData();
+    }
+
+    async function confirmTransfer(id) {
+      if (!isFinanceHead()) return;
+      const res = await apiPost({ action: 'confirmTransfer', authName: state.authName, authPassword: state.authPassword, id });
+      if (!res.ok) return alert(res.message || '確認失敗');
+      await refreshAdminData();
+    }
+
+    function renderCashbook() {
+      const view = getCashbookMonthView();
+      let running = view.opening;
+
+      return `
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div class="flex flex-wrap items-center gap-3">
+              <h2 class="text-base font-bold">出納現金簿</h2>
+              <select
+                onchange="changeMonth(this.value)"
+                class="border border-slate-300 rounded-lg px-3 py-1.5 text-sm font-medium bg-white"
+              >
+                ${view.months.map(m => `<option value="${m}" ${m === view.month ? 'selected' : ''}>${m} 月份</option>`).join('')}
+              </select>
+              ${view.isClosed
+                ? `<span class="px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">已月結鎖定（${escapeHtml(view.closingRecord.closedBy || '')}）</span>`
+                : `<span class="px-2.5 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-800">未結帳</span>`
+              }
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button onclick="exportCashbookCSV()" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700">匯出本月 CSV</button>
+              ${isFinanceHead()
+                ? (view.isClosed
+                  ? `<button onclick="reopenMonth('${view.month}')" class="px-3.5 py-1.5 rounded-lg border border-rose-300 text-rose-700 text-xs font-medium hover:bg-rose-50">反結帳（重新開啟）</button>`
+                  : `<button onclick="closeMonth('${view.month}')" class="px-3.5 py-1.5 rounded-lg bg-purple-600 text-white text-xs font-medium hover:bg-purple-700">執行月結並轉次月</button>`)
+                : ''
+              }
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm border-collapse">
+              <thead>
+                <tr class="border-b border-slate-200 text-left text-xs text-slate-500">
+                  <th class="py-2 pr-2">月/日</th><th class="py-2 pr-2">傳票編號</th><th class="py-2 pr-2">會計科目</th>
+                  <th class="py-2 pr-2">摘要</th><th class="py-2 pr-2 text-right">收入金額</th>
+                  <th class="py-2 pr-2 text-right">支出金額</th><th class="py-2 text-right">總餘額</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="border-b border-slate-100 bg-slate-50 font-medium">
+                  <td class="py-2 pr-2">—</td><td class="py-2 pr-2">—</td><td class="py-2 pr-2">上期結存</td>
+                  <td class="py-2 pr-2">${escapeHtml(view.month)} 期初結轉</td><td class="py-2 pr-2 text-right">—</td><td class="py-2 pr-2 text-right">—</td>
+                  <td class="py-2 text-right">${view.opening.toLocaleString()}</td>
+                </tr>
+                ${view.rows.map(r => {
+                  running = running + Number(r.income || 0) - Number(r.expense || 0);
+                  return `
+                    <tr class="border-b border-slate-100">
+                      <td class="py-2 pr-2">${escapeHtml((r.date || '').slice(5).replace('-', '/'))}</td>
+                      <td class="py-2 pr-2 font-mono text-xs">${escapeHtml(r.voucherNo)}</td>
+                      <td class="py-2 pr-2">${escapeHtml(getCoaName(r.coaCode))}</td>
+                      <td class="py-2 pr-2">${escapeHtml(r.summary)}</td>
+                      <td class="py-2 pr-2 text-right">${Number(r.income) ? Number(r.income).toLocaleString() : ''}</td>
+                      <td class="py-2 pr-2 text-right">${Number(r.expense) ? Number(r.expense).toLocaleString() : ''}</td>
+                      <td class="py-2 text-right font-medium">${running.toLocaleString()}</td>
+                    </tr>
+                  `;
+                }).join('')}
+                <tr class="border-t-2 border-slate-300 bg-slate-50 font-bold">
+                  <td colspan="4" class="py-2 pr-2">${escapeHtml(view.month)} 月記／期末結餘</td>
+                  <td class="py-2 pr-2 text-right">${view.incomeTotal.toLocaleString()}</td>
+                  <td class="py-2 pr-2 text-right">${view.expenseTotal.toLocaleString()}</td>
+                  <td class="py-2 text-right">${view.closing.toLocaleString()}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function changeMonth(m) {
+      state.selectedMonth = m;
+      render();
+    }
+
+    async function closeMonth(month) {
+      if (!isFinanceHead()) return;
+      if (!confirm(`確定要結算 ${month} 現金簿並將結餘鎖定轉入次月嗎？`)) return;
+      const res = await apiPost({
+        action: 'closeMonth', authName: state.authName, authPassword: state.authPassword, month
+      });
+      if (!res.ok) return alert(res.message || '月結失敗');
+      alert(`${month} 月結完成，期末結餘 NT$ ${Number(res.closing.closingBalance).toLocaleString()} 已轉入次月期初。`);
+      await refreshAdminData();
+    }
+
+    async function reopenMonth(month) {
+      if (!isFinanceHead()) return;
+      if (!confirm(`確定要解除 ${month} 月結鎖定（反結帳）嗎？`)) return;
+      const res = await apiPost({
+        action: 'reopenMonth', authName: state.authName, authPassword: state.authPassword, month
+      });
+      if (!res.ok) return alert(res.message || '反結帳失敗');
+      await refreshAdminData();
+    }
+
+    function exportCashbookCSV() {
+      const view = getCashbookMonthView();
+      let running = view.opening;
+      const lines = [['日期', '傳票編號', '會計科目', '摘要', '收入金額', '支出金額', '總餘額']];
+      lines.push([`${view.month}-01`, '', '上期結存', `${view.month} 期初結轉`, '', '', view.opening]);
+      view.rows.forEach(r => {
+        running = running + Number(r.income || 0) - Number(r.expense || 0);
+        lines.push([r.date, r.voucherNo, getCoaName(r.coaCode), r.summary, r.income || 0, r.expense || 0, running]);
+      });
+      lines.push(['', '', `${view.month} 月記`, '', view.incomeTotal, view.expenseTotal, view.closing]);
+      const csv = '\uFEFF' + lines.map(row => row.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `草湖教會現金簿_${view.month}.csv`;
+      a.click();
+    }
+
+    function renderCOA() {
+      return `
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <h2 class="text-base font-bold mb-3">4000 收入類會計科目</h2>
+            <ul class="space-y-1.5 text-sm">
+              ${COA.income.map(c => `<li class="flex justify-between border-b border-slate-100 pb-1"><span><strong>${c.code}</strong> ${c.name}</span><span class="text-xs text-slate-400">${c.group}</span></li>`).join('')}
+            </ul>
+          </div>
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <h2 class="text-base font-bold mb-3">5000 支出類會計科目</h2>
+            <ul class="space-y-1.5 text-sm max-h-[520px] overflow-y-auto">
+              ${COA.expense.map(c => `<li class="flex justify-between border-b border-slate-100 pb-1 ${c.disabled ? 'text-slate-400 line-through' : ''}"><span><strong>${c.code}</strong> ${c.name}</span></li>`).join('')}
+            </ul>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderUsers() {
+      return `
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <h2 class="text-base font-bold mb-1">使用者名單與採購白名單管理</h2>
+          <p class="text-xs text-slate-500 mb-4">在此新增或停用的「採購人員」，會即時寫入 Google 試算表並同步至 <code>purchase.html</code>。</p>
+          <div class="grid grid-cols-1 md:grid-cols-5 gap-2 mb-4">
+            <input id="nuName" type="text" placeholder="姓名" class="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+            <select id="nuRole" class="border border-slate-300 rounded-lg px-3 py-2 text-sm">
+              <option value="purchaser">採購人員（前台白名單）</option>
+              <option value="cashier">出納</option>
+              <option value="finance_head">財務負責人</option>
+            </select>
+            <input id="nuNote" type="text" placeholder="備註（如：禮拜組）" class="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+            <input id="nuPwd" type="text" placeholder="密碼（採購免填）" class="border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+            <button onclick="addUser()" class="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800">新增人員</button>
+          </div>
+          <table class="w-full text-sm border-collapse">
+            <thead>
+              <tr class="border-b border-slate-200 text-left text-xs text-slate-500">
+                <th class="py-2">姓名</th><th class="py-2">角色</th><th class="py-2">備註</th><th class="py-2">狀態</th><th class="py-2 text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${(state.data.users || []).map(u => `
+                <tr class="border-b border-slate-100">
+                  <td class="py-2 font-medium">${escapeHtml(u.name)}</td>
+                  <td class="py-2">${u.role === 'finance_head' ? '財務負責人' : u.role === 'cashier' ? '出納' : '採購人員'}</td>
+                  <td class="py-2 text-slate-500">${escapeHtml(u.note || '')}</td>
+                  <td class="py-2">${u.active !== false ? '<span class="text-emerald-600 text-xs">啟用</span>' : '<span class="text-slate-400 text-xs">停用</span>'}</td>
+                  <td class="py-2 text-right">
+                    <button onclick="toggleUser('${escapeHtml(u.id)}')" class="text-xs text-indigo-600 hover:underline">${u.active !== false ? '停用' : '啟用'}</button>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    async function addUser() {
+      const name = document.getElementById('nuName').value.trim();
+      const role = document.getElementById('nuRole').value;
+      const note = document.getElementById('nuNote').value.trim();
+      const password = document.getElementById('nuPwd').value;
+      if (!name) return alert('請輸入姓名');
+      if (role !== 'purchaser' && !password) return alert('出納與財務負責人請設定密碼');
+      const res = await apiPost({
+        action: 'addUser', authName: state.authName, authPassword: state.authPassword,
+        name, role, note, password
+      });
+      if (!res.ok) return alert(res.message || '新增失敗');
+      await refreshAdminData();
+    }
+
+    async function toggleUser(id) {
+      const res = await apiPost({ action: 'toggleUser', authName: state.authName, authPassword: state.authPassword, id });
+      if (!res.ok) return alert(res.message || '更新失敗');
+      await refreshAdminData();
+    }
+
+    render();
+  </script>
+</body>
+</html>
