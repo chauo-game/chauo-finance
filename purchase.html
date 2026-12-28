@@ -39,11 +39,12 @@
       searchText: '',
       isComposing: false,
       editingId: null,
+      editingStatus: '',
+      editingRejectReason: '',
       form: {
         date: new Date().toISOString().slice(0, 10),
         unit: '禮拜組',
-        summary: '',
-        amount: ''
+        items: [{ summary: '', amount: '' }]
       }
     };
 
@@ -64,6 +65,39 @@
         '退件': 'bg-rose-100 text-rose-800'
       };
       return `<span class="px-2.5 py-0.5 rounded-full text-xs font-medium ${map[status] || 'bg-slate-100'}">${escapeHtml(status)}</span>`;
+    }
+
+    function calcTotal() {
+      return state.form.items.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
+    }
+
+    function syncFormFromDom() {
+      const d = document.getElementById('fDate');
+      const u = document.getElementById('fUnit');
+      if (d) state.form.date = d.value;
+      if (u) state.form.unit = u.value;
+    }
+
+    function updateItem(idx, field, value) {
+      if (!state.form.items[idx]) return;
+      state.form.items[idx][field] = value;
+      if (field === 'amount') {
+        const totalEl = document.getElementById('liveTotal');
+        if (totalEl) totalEl.textContent = `NT$ ${calcTotal().toLocaleString()}`;
+      }
+    }
+
+    function addItemRow() {
+      syncFormFromDom();
+      state.form.items.push({ summary: '', amount: '' });
+      render();
+    }
+
+    function removeItemRow(idx) {
+      syncFormFromDom();
+      if (state.form.items.length <= 1) return;
+      state.form.items.splice(idx, 1);
+      render();
     }
 
     async function fetchWhitelist() {
@@ -192,36 +226,68 @@
         ${state.errorMsg ? `<div class="mb-4 text-xs text-rose-600 bg-rose-50 border border-rose-200 px-4 py-2.5 rounded-xl">${escapeHtml(state.errorMsg)}</div>` : ''}
 
         <section class="bg-white rounded-2xl border border-slate-200 p-5 mb-5 shadow-sm">
-          <h2 class="text-base font-bold text-slate-800 mb-4">${state.editingId ? '編輯請款草稿' : '新增請款申請'}</h2>
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <h2 class="text-base font-bold text-slate-800 mb-3">
+            ${state.editingId ? (state.editingStatus === '退件' ? '修改退件單據並重新送審' : '編輯請款草稿') : '新增請款申請（可連續新增多筆合併送審）'}
+          </h2>
+          ${state.editingId && state.editingStatus === '退件' && state.editingRejectReason
+            ? `<div class="mb-4 text-xs text-rose-700 bg-rose-50 border border-rose-200 px-3 py-2 rounded-lg">退件原因：${escapeHtml(state.editingRejectReason)}</div>`
+            : ''}
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
             <div>
               <label class="block text-xs font-medium text-slate-600 mb-1">申請日期</label>
-              <input id="fDate" type="date" value="${escapeHtml(state.form.date)}" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+              <input id="fDate" type="date" value="${escapeHtml(state.form.date)}" onchange="syncFormFromDom()" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
             </div>
             <div>
               <label class="block text-xs font-medium text-slate-600 mb-1">費用歸屬（部門／團契）</label>
-              <select id="fUnit" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm">
+              <select id="fUnit" onchange="syncFormFromDom()" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm">
                 ${UNITS.map(u => `<option value="${u}" ${state.form.unit === u ? 'selected' : ''}>${u}</option>`).join('')}
               </select>
             </div>
-            <div class="md:col-span-2">
-              <label class="block text-xs font-medium text-slate-600 mb-1">摘要說明（品名、用途）</label>
-              <input id="fSummary" type="text" value="${escapeHtml(state.form.summary)}" placeholder="例如：主日學教材影印費" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
-            </div>
-            <div>
-              <label class="block text-xs font-medium text-slate-600 mb-1">申請金額（NT$）</label>
-              <input id="fAmount" type="number" min="1" value="${escapeHtml(state.form.amount)}" placeholder="0" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
-            </div>
           </div>
-          <div class="flex flex-wrap gap-2 mt-4">
+
+          <div class="space-y-2 mb-3">
+            <div class="flex items-center justify-between">
+              <label class="text-xs font-medium text-slate-600">請款明細項目</label>
+              <button type="button" onclick="addItemRow()" class="text-xs font-medium text-indigo-600 hover:underline">＋ 新增一筆明細</button>
+            </div>
+            ${state.form.items.map((it, idx) => `
+              <div class="flex gap-2 items-center">
+                <input
+                  type="text"
+                  placeholder="第 ${idx + 1} 筆摘要（品名、用途）"
+                  value="${escapeHtml(it.summary)}"
+                  oninput="updateItem(${idx}, 'summary', this.value)"
+                  class="flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+                <input
+                  type="number"
+                  min="1"
+                  placeholder="金額"
+                  value="${escapeHtml(it.amount)}"
+                  oninput="updateItem(${idx}, 'amount', this.value)"
+                  class="w-28 md:w-32 px-3 py-2 border border-slate-300 rounded-lg text-sm text-right"
+                />
+                ${state.form.items.length > 1
+                  ? `<button type="button" onclick="removeItemRow(${idx})" class="px-2.5 py-2 text-xs text-rose-600 hover:bg-rose-50 rounded-lg">刪除</button>`
+                  : `<div class="w-10"></div>`}
+              </div>
+            `).join('')}
+          </div>
+
+          <div class="flex items-center justify-between bg-slate-50 rounded-xl px-4 py-2.5 mb-4">
+            <span class="text-xs text-slate-500">本單共 ${state.form.items.length} 筆明細，合計請款金額：</span>
+            <span id="liveTotal" class="text-base font-bold text-slate-900">NT$ ${calcTotal().toLocaleString()}</span>
+          </div>
+
+          <div class="flex flex-wrap gap-2">
             <button ${state.submitting ? 'disabled' : ''} onclick="saveExpense('草稿')" class="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-sm font-medium hover:bg-slate-50 disabled:opacity-50">儲存草稿</button>
-            <button ${state.submitting ? 'disabled' : ''} onclick="saveExpense('待審核')" class="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 disabled:opacity-50">${state.submitting ? '送出中...' : '送出待審核'}</button>
+            <button ${state.submitting ? 'disabled' : ''} onclick="saveExpense('待審核')" class="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 disabled:opacity-50">${state.submitting ? '送出中...' : (state.editingStatus === '退件' ? '重新送出待審核' : '合併送出待審核')}</button>
             ${state.editingId ? `<button onclick="cancelEdit()" class="px-4 py-2 rounded-lg text-sm text-slate-500 hover:text-slate-700">取消編輯</button>` : ''}
           </div>
         </section>
 
         <section class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-          <h2 class="text-base font-bold text-slate-800 mb-3">我的請款紀錄（共 ${state.myExpenses.length} 筆）</h2>
+          <h2 class="text-base font-bold text-slate-800 mb-3">我的請款紀錄（共 ${state.myExpenses.length} 件）</h2>
           ${state.loadingExpenses
             ? `<div class="text-sm text-slate-400 text-center py-8">正在讀取雲端紀錄...</div>`
             : state.myExpenses.length === 0
@@ -233,28 +299,39 @@
                         <th class="py-2 pr-3">請款單號</th>
                         <th class="py-2 pr-3">日期</th>
                         <th class="py-2 pr-3">歸屬</th>
-                        <th class="py-2 pr-3">摘要</th>
-                        <th class="py-2 pr-3 text-right">金額</th>
+                        <th class="py-2 pr-3">明細摘要</th>
+                        <th class="py-2 pr-3 text-right">合計金額</th>
                         <th class="py-2 pr-3">狀態</th>
                         <th class="py-2 text-right">操作</th>
                       </tr>
                     </thead>
                     <tbody>
-                      ${state.myExpenses.map(e => `
-                        <tr class="border-b border-slate-100">
-                          <td class="py-2.5 pr-3 font-mono text-xs text-slate-700">${escapeHtml(e.requestNo)}</td>
-                          <td class="py-2.5 pr-3 text-slate-600">${escapeHtml(e.date)}</td>
-                          <td class="py-2.5 pr-3 text-slate-600">${escapeHtml(e.unit)}</td>
-                          <td class="py-2.5 pr-3 text-slate-800">${escapeHtml(e.summary)}</td>
-                          <td class="py-2.5 pr-3 text-right font-medium">NT$ ${Number(e.amount || 0).toLocaleString()}</td>
-                          <td class="py-2.5 pr-3">${statusBadge(e.status)}</td>
-                          <td class="py-2.5 text-right">
-                            ${e.status === '草稿'
-                              ? `<button onclick="editExpense('${escapeHtml(e.id)}')" class="text-xs text-indigo-600 hover:underline">編輯</button>`
-                              : `<span class="text-xs text-slate-300">—</span>`}
-                          </td>
-                        </tr>
-                      `).join('')}
+                      ${state.myExpenses.map(e => {
+                        const items = (e.items && e.items.length > 0) ? e.items : [{ summary: e.summary, amount: e.amount }];
+                        const canEdit = e.status === '草稿' || e.status === '退件';
+                        return `
+                          <tr class="border-b border-slate-100 align-top">
+                            <td class="py-2.5 pr-3 font-mono text-xs text-slate-700">${escapeHtml(e.requestNo)}</td>
+                            <td class="py-2.5 pr-3 text-slate-600 whitespace-nowrap">${escapeHtml(e.date)}</td>
+                            <td class="py-2.5 pr-3 text-slate-600 whitespace-nowrap">${escapeHtml(e.unit)}</td>
+                            <td class="py-2.5 pr-3 text-slate-800">
+                              <ul class="space-y-0.5 text-xs">
+                                ${items.map(it => `<li>• ${escapeHtml(it.summary)}（NT$ ${Number(it.amount || 0).toLocaleString()}）</li>`).join('')}
+                              </ul>
+                              ${e.status === '退件' && e.rejectReason
+                                ? `<div class="text-xs text-rose-600 mt-1">退件原因：${escapeHtml(e.rejectReason)}</div>`
+                                : ''}
+                            </td>
+                            <td class="py-2.5 pr-3 text-right font-semibold whitespace-nowrap">NT$ ${Number(e.amount || 0).toLocaleString()}</td>
+                            <td class="py-2.5 pr-3 whitespace-nowrap">${statusBadge(e.status)}</td>
+                            <td class="py-2.5 text-right whitespace-nowrap">
+                              ${canEdit
+                                ? `<button onclick="editExpense('${escapeHtml(e.id)}')" class="text-xs font-medium text-indigo-600 hover:underline">編輯</button>`
+                                : `<span class="text-xs text-slate-300">—</span>`}
+                            </td>
+                          </tr>
+                        `;
+                      }).join('')}
                     </tbody>
                   </table>
                 </div>`
@@ -267,7 +344,7 @@
       const user = state.whitelist.find(u => String(u.id) === String(userId));
       if (!user) return;
       state.currentUser = user;
-      state.editingId = null;
+      cancelEdit();
       fetchMyExpenses();
     }
 
@@ -275,17 +352,18 @@
       state.currentUser = null;
       state.myExpenses = [];
       state.searchText = '';
-      state.editingId = null;
+      cancelEdit();
       fetchWhitelist();
     }
 
     async function saveExpense(targetStatus) {
-      const date = document.getElementById('fDate').value;
-      const unit = document.getElementById('fUnit').value;
-      const summary = document.getElementById('fSummary').value.trim();
-      const amount = Number(document.getElementById('fAmount').value);
-      if (!date || !summary || !amount || amount <= 0) {
-        alert('請填寫完整的申請日期、摘要說明與大於 0 的金額。');
+      syncFormFromDom();
+      const validItems = state.form.items
+        .map(it => ({ summary: String(it.summary || '').trim(), amount: Number(it.amount || 0) }))
+        .filter(it => it.summary && it.amount > 0);
+
+      if (!state.form.date || validItems.length === 0) {
+        alert('請填寫申請日期，並至少完整輸入一筆明細摘要與大於 0 的金額。');
         return;
       }
 
@@ -296,15 +374,13 @@
           action: 'saveExpense',
           id: state.editingId || '',
           applicantName: state.currentUser.name,
-          date,
-          unit,
-          summary,
-          amount,
+          date: state.form.date,
+          unit: state.form.unit,
+          items: validItems,
           status: targetStatus
         });
         if (!res.ok) throw new Error(res.message || '送出失敗');
-        state.editingId = null;
-        state.form = { date: new Date().toISOString().slice(0, 10), unit: '禮拜組', summary: '', amount: '' };
+        cancelEdit();
         await fetchMyExpenses();
       } catch (err) {
         alert(`儲存失敗：${err.message}`);
@@ -318,13 +394,25 @@
       const item = state.myExpenses.find(e => String(e.id) === String(id));
       if (!item) return;
       state.editingId = item.id;
-      state.form = { date: item.date, unit: item.unit, summary: item.summary, amount: item.amount };
+      state.editingStatus = item.status;
+      state.editingRejectReason = item.rejectReason || '';
+      const loadedItems = (item.items && item.items.length > 0)
+        ? item.items.map(it => ({ summary: it.summary || '', amount: it.amount || '' }))
+        : [{ summary: item.summary || '', amount: item.amount || '' }];
+      state.form = { date: item.date, unit: item.unit, items: loadedItems };
       render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
     function cancelEdit() {
       state.editingId = null;
-      state.form = { date: new Date().toISOString().slice(0, 10), unit: '禮拜組', summary: '', amount: '' };
+      state.editingStatus = '';
+      state.editingRejectReason = '';
+      state.form = {
+        date: new Date().toISOString().slice(0, 10),
+        unit: '禮拜組',
+        items: [{ summary: '', amount: '' }]
+      };
       render();
     }
 
